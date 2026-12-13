@@ -502,7 +502,7 @@ describe('online room integration', () => {
     const settled = await p1.waitFor((view) => view.phase === 'round-over', 4000, { transient: true });
     expect(settled.seats[0].doubled).toBe(true);
     expect(settled.seats[0].chipDelta).not.toBeNull();
-    expect([200, 250, 0, -200]).toContain(settled.seats[0].chipDelta);
+    expect([200, 0, -200]).toContain(settled.seats[0].chipDelta);
 
     p1.close();
     p2.close();

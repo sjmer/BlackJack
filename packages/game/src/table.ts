@@ -23,8 +23,6 @@ export const MIN_DUEL_PLAYERS = 2;
 export const INITIAL_CHIPS = 1_000;
 /** Mandatory base stake deducted at the start of every dealt hand. */
 export const BASE_ANTE = 100;
-/** Bonus chips awarded on top of the 1:1 payout for a Natural or 5-Card Charlie win. */
-export const SPECIAL_WIN_BONUS = 50;
 
 /**
  * A seat is "occupied" while `playerId` is non-empty. A seat whose owner left

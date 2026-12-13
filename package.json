@@ -9,6 +9,8 @@
     "dev": "concurrently -n server,client -c yellow,cyan \"pnpm --filter @bj/server dev\" \"pnpm --filter @bj/client dev\"",
     "dev:client": "pnpm --filter @bj/client dev",
     "dev:server": "pnpm --filter @bj/server dev",
+    "guard": "node scripts/guard.mjs",
+    "check": "pnpm guard && pnpm -r typecheck && pnpm -r test && pnpm --filter @bj/client exec vite build",
     "build": "pnpm -r typecheck && pnpm --filter @bj/client build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",

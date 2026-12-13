@@ -719,6 +719,9 @@ describe('chips, double down and bankruptcy relief', () => {
     expect(state.seats[0].chips).toBe(1200);
     expect(state.seats[1].chipDelta).toBe(-100);
     expect(state.seats[2].chipDelta).toBe(-100);
+    expect(
+      state.seats.reduce((sum, seat) => sum + (seat.chipDelta ?? 0), 0),
+    ).toBe(0);
 
     // 2. 3-player tied top hands: Alice (19) and Bob (19) tie for 1st, Carol (18) loses -100.
     // Alice and Bob each receive +50 from Carol's lost bet!
@@ -745,6 +748,9 @@ describe('chips, double down and bankruptcy relief', () => {
     expect(tied.seats[1].chips).toBe(1050);
     expect(tied.seats[2].chipDelta).toBe(-100);
     expect(tied.seats[2].chips).toBe(900);
+    expect(
+      tied.seats.reduce((sum, seat) => sum + (seat.chipDelta ?? 0), 0),
+    ).toBe(0);
 
     // 3. Opponent doubles down (bet 200) and loses to Alice (bet 100): Alice wins +200!
     let oppDouble = duel([c(S, '10'), c(S, '9')], [c(H, '5'), c(H, '6')], [c(D, '5')]);
@@ -756,6 +762,9 @@ describe('chips, double down and bankruptcy relief', () => {
     expect(oppDouble.seats[1].outcome).toBe('loss');
     expect(oppDouble.seats[1].chipDelta).toBe(-200);
     expect(oppDouble.seats[1].chips).toBe(800);
+    expect(
+      oppDouble.seats.reduce((sum, seat) => sum + (seat.chipDelta ?? 0), 0),
+    ).toBe(0);
   });
 });
 
