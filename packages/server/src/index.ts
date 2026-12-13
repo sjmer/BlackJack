@@ -1,11 +1,16 @@
 import { existsSync } from 'node:fs';
 import { createServer, type Server as HttpServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import express, { type Express } from 'express';
 import { Server, type Socket } from 'socket.io';
-import { RoomManager } from './manager';
+import {
+  PasscodeGuard,
+  isLoopbackIp,
+  renderGatePageHtml,
+} from './auth';
+import { DEFAULT_MAX_ROOMS, RoomLimitError, RoomManager } from './manager';
 import type { Intent, Room, RoomTimings } from './room';
 
 export interface AppHandle {
@@ -16,7 +21,42 @@ export interface AppHandle {
   close(): Promise<void>;
 }
 
+export interface CreateAppOptions {
+  clientDist?: string;
+  timings?: Partial<RoomTimings>;
+  maxRooms?: number;
+  passcode?: string;
+  authMaxAttempts?: number;
+  authLockoutMs?: number;
+}
+
 const MAX_NAME_LENGTH = 12;
+const SOCKET_CREATE_LIMIT = { max: 3, windowMs: 10_000 };
+const SOCKET_JOIN_LIMIT = { max: 10, windowMs: 10_000 };
+
+function createSlidingLimiter(max: number, windowMs: number): () => boolean {
+  const hits: number[] = [];
+  return () => {
+    const now = Date.now();
+    while (hits.length > 0 && now - hits[0] >= windowMs) {
+      hits.shift();
+    }
+    if (hits.length >= max) {
+      return false;
+    }
+    hits.push(now);
+    return true;
+  };
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) {
+    return fallback;
+  }
+
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
 
 function sanitizeName(value: unknown): string {
   if (typeof value !== 'string') {
@@ -32,16 +72,90 @@ function sanitizeName(value: unknown): string {
  * production the same process also serves the built client, so one port
  * carries everything (no mixed-content issues, one thing to tunnel).
  */
-export function createApp(options: { clientDist?: string; timings?: Partial<RoomTimings> } = {}): AppHandle {
+export function createApp(options: CreateAppOptions = {}): AppHandle {
   const app = express();
   const http = createServer(app);
-  const io = new Server(http, { cors: { origin: true } });
-  const manager = new RoomManager(options.timings);
+  const io = new Server(http, {
+    cors: { origin: true },
+    maxHttpBufferSize: 16 * 1024,
+  });
+  const manager = new RoomManager(options.timings, options.maxRooms ?? DEFAULT_MAX_ROOMS);
+  const auth = new PasscodeGuard({
+    passcode: options.passcode,
+    maxAttempts: options.authMaxAttempts,
+    lockoutMs: options.authLockoutMs,
+  });
 
   app.disable('x-powered-by');
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, rooms: manager.size });
+  app.use(express.json({ limit: '4kb' }));
+
+  app.get('/api/health', (req, res) => {
+    if (
+      auth.enabled &&
+      !isLoopbackIp(req.socket.remoteAddress) &&
+      !auth.isAuthorizedCookie(req.headers.cookie)
+    ) {
+      res.status(401).json({ error: 'AUTH_REQUIRED' });
+      return;
+    }
+
+    res.json({ ok: true, rooms: manager.size, maxRooms: manager.maxRooms });
   });
+
+  app.post('/api/auth/login', (req, res) => {
+    const body = req.body as { passcode?: unknown } | undefined;
+    const result = auth.attemptLogin(req.socket.remoteAddress, body?.passcode);
+
+    if (result.ok) {
+      res.setHeader('Set-Cookie', result.setCookie);
+      res.json({ ok: true });
+      return;
+    }
+
+    if (result.status === 429) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      res.status(429).json({ error: result.message, retryAfterSec: result.retryAfterSec });
+      return;
+    }
+
+    res.status(401).json({ error: result.message, remaining: result.remaining });
+  });
+
+  app.post('/api/auth/logout', (_req, res) => {
+    res.setHeader('Set-Cookie', auth.buildClearCookieHeader());
+    res.json({ ok: true });
+  });
+
+  if (auth.enabled) {
+    app.use((req, res, next) => {
+      if (auth.isAuthorizedCookie(req.headers.cookie)) {
+        next();
+        return;
+      }
+
+      if (req.path.startsWith('/api/')) {
+        res.status(401).json({ error: 'AUTH_REQUIRED' });
+        return;
+      }
+
+      const acceptsHtml = (req.headers.accept ?? '').includes('text/html');
+      if (req.method === 'GET' && (req.path === '/' || acceptsHtml)) {
+        res.status(200).type('html').setHeader('Cache-Control', 'no-store').send(renderGatePageHtml());
+        return;
+      }
+
+      res.status(401).end();
+    });
+
+    io.use((socket, next) => {
+      if (auth.isAuthorizedCookie(socket.handshake.headers.cookie)) {
+        next();
+        return;
+      }
+
+      next(new Error('AUTH_REQUIRED'));
+    });
+  }
 
   if (options.clientDist && existsSync(options.clientDist)) {
     app.use(express.static(options.clientDist));
@@ -59,13 +173,31 @@ export function createApp(options: { clientDist?: string; timings?: Partial<Room
   }
 
   io.on('connection', (socket: Socket) => {
+    const allowCreate = createSlidingLimiter(SOCKET_CREATE_LIMIT.max, SOCKET_CREATE_LIMIT.windowMs);
+    const allowJoin = createSlidingLimiter(SOCKET_JOIN_LIMIT.max, SOCKET_JOIN_LIMIT.windowMs);
+
     const roomOf = (): Room | undefined => {
       const roomId = socket.data?.roomId;
       return typeof roomId === 'string' ? manager.get(roomId) : undefined;
     };
 
     socket.on('room:create', (payload: { name?: unknown } | undefined, ack?: (r: unknown) => void) => {
-      const room = manager.create();
+      if (!allowCreate()) {
+        ack?.({ error: '创建房间过于频繁，请稍后再试' });
+        return;
+      }
+
+      let room: Room;
+      try {
+        room = manager.create();
+      } catch (err) {
+        if (err instanceof RoomLimitError) {
+          ack?.({ error: err.message });
+          return;
+        }
+        throw err;
+      }
+
       socket.data.name = sanitizeName(payload?.name);
       const playerId = randomUUID();
       socket.join(room.id);
@@ -79,6 +211,11 @@ export function createApp(options: { clientDist?: string; timings?: Partial<Room
         payload: { roomId?: unknown; name?: unknown; playerId?: unknown } | undefined,
         ack?: (r: unknown) => void,
       ) => {
+        if (!allowJoin()) {
+          ack?.({ error: '加入房间过于频繁，请稍后再试' });
+          return;
+        }
+
         const roomId = typeof payload?.roomId === 'string' ? payload.roomId : '';
         const room = manager.get(roomId);
 
@@ -152,19 +289,55 @@ export function createApp(options: { clientDist?: string; timings?: Partial<Room
 function main(): void {
   const here = dirname(fileURLToPath(import.meta.url));
   const clientDist = resolve(here, '../../client/dist');
-  const port = Number(process.env.PORT ?? 3000);
+  const host = (process.env.HOST ?? '0.0.0.0').trim() || '0.0.0.0';
+  const port = parsePositiveInt(process.env.PORT, 3000);
+  const maxRooms = parsePositiveInt(process.env.MAX_ROOMS, DEFAULT_MAX_ROOMS);
+  const passcode = (process.env.ACCESS_PASSCODE ?? '').trim() || undefined;
+  const authMaxAttempts = process.env.AUTH_MAX_ATTEMPTS
+    ? parsePositiveInt(process.env.AUTH_MAX_ATTEMPTS, 5)
+    : undefined;
+  const authLockoutMs = process.env.AUTH_LOCKOUT_MS
+    ? parsePositiveInt(process.env.AUTH_LOCKOUT_MS, 15 * 60 * 1000)
+    : undefined;
 
   const handle = createApp({
     clientDist: existsSync(clientDist) ? clientDist : undefined,
+    maxRooms,
+    passcode,
+    authMaxAttempts,
+    authLockoutMs,
   });
 
-  handle.http.listen(port, '0.0.0.0', () => {
+  handle.http.listen(port, host, () => {
     const serving = existsSync(clientDist) ? '页面 + WebSocket' : '仅 WebSocket（未找到 client/dist，前端请用 vite dev）';
-    console.log(`[blackjack] 服务已启动: http://127.0.0.1:${port} （${serving}）`);
+    const gateStatus = passcode ? '已启用暗号门禁' : '未启用暗号门禁';
+    console.log(
+      `[blackjack] 服务已启动: http://${host}:${port} （${serving}，房间上限 ${maxRooms}，${gateStatus}）`,
+    );
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.log(`[blackjack] 收到 ${signal}，正在关闭服务...`);
+    const forceTimer = setTimeout(() => process.exit(0), 5_000);
+    forceTimer.unref?.();
+    void handle.close().finally(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-const isDirectRun = process.argv[1] && import.meta.url === `file:///${resolve(process.argv[1]).replace(/\\/g, '/')}`;
+const isDirectRun = Boolean(
+  process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href,
+);
 
 if (isDirectRun) {
   main();

@@ -534,3 +534,184 @@ describe('online room integration', () => {
     }
   });
 });
+
+describe('production access gate, anti-brute-force, and room cap', () => {
+  it('blocks unauthenticated HTTP and Socket.IO access, then unlocks with a signed cookie', async () => {
+    const secured = createApp({
+      timings: FAST_TIMINGS,
+      passcode: 'test-secret-key',
+      maxRooms: 2,
+      authMaxAttempts: 3,
+      authLockoutMs: 60_000,
+    });
+
+    const securedUrl = await new Promise<string>((resolve) => {
+      secured.http.listen(0, '127.0.0.1', () => {
+        const addr = secured.http.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve(`http://127.0.0.1:${port}`);
+      });
+    });
+
+    try {
+      // Unauthenticated GET / returns the passcode gate page, and static assets return 401.
+      const gateRes = await fetch(`${securedUrl}/`, { headers: { Accept: 'text/html' } });
+      expect(gateRes.status).toBe(200);
+      expect(await gateRes.text()).toContain('输入访问暗号');
+
+      const assetRes = await fetch(`${securedUrl}/assets/app.js`);
+      expect(assetRes.status).toBe(401);
+
+      // Loopback /api/health remains available for deployment probes.
+      const healthRes = await fetch(`${securedUrl}/api/health`);
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toMatchObject({ ok: true, maxRooms: 2 });
+
+      // Unauthenticated Socket.IO handshake is rejected.
+      const unauthErr = await new Promise<string>((resolve) => {
+        const sock = createClientSocket(securedUrl, {
+          transports: ['websocket'],
+          reconnection: false,
+        });
+        sock.once('connect_error', (err) => {
+          sock.close();
+          resolve(err.message);
+        });
+      });
+      expect(unauthErr).toBe('AUTH_REQUIRED');
+
+      // Correct passcode issues an HttpOnly cookie that unlocks Socket.IO and room creation.
+      const loginRes = await fetch(`${securedUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'test-secret-key' }),
+      });
+      expect(loginRes.status).toBe(200);
+      const setCookie = loginRes.headers.get('set-cookie') ?? '';
+      expect(setCookie).toContain('bj_access=');
+      expect(setCookie).toContain('HttpOnly');
+      const cookiePair = setCookie.split(';')[0];
+
+      const authedSock = createClientSocket(securedUrl, {
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { Cookie: cookiePair },
+      });
+
+      const created1 = await new Promise<{ roomId?: string; error?: string }>((resolve) => {
+        authedSock.emit('room:create', { name: 'Alice' }, resolve);
+      });
+      expect(created1.roomId).toBeTruthy();
+
+      const authedSock2 = createClientSocket(securedUrl, {
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { Cookie: cookiePair },
+      });
+      const created2 = await new Promise<{ roomId?: string; error?: string }>((resolve) => {
+        authedSock2.emit('room:create', { name: 'Bob' }, resolve);
+      });
+      expect(created2.roomId).toBeTruthy();
+
+      // 3rd room exceeds maxRooms: 2 and returns a clear error instead of crashing.
+      const authedSock3 = createClientSocket(securedUrl, {
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { Cookie: cookiePair },
+      });
+      const created3 = await new Promise<{ roomId?: string; error?: string }>((resolve) => {
+        authedSock3.emit('room:create', { name: 'Carol' }, resolve);
+      });
+      expect(created3.roomId).toBeUndefined();
+      expect(created3.error).toContain('最多 2 间');
+
+      authedSock.close();
+      authedSock2.close();
+      authedSock3.close();
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it('locks out brute-force login attempts per IP and invalidates old cookies when passcode changes', async () => {
+    const appA = createApp({
+      timings: FAST_TIMINGS,
+      passcode: 'alpha-pass',
+      authMaxAttempts: 3,
+      authLockoutMs: 60_000,
+    });
+
+    const urlA = await new Promise<string>((resolve) => {
+      appA.http.listen(0, '127.0.0.1', () => {
+        const addr = appA.http.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve(`http://127.0.0.1:${port}`);
+      });
+    });
+
+    let oldCookie = '';
+    try {
+      // Obtain valid cookie first, then trigger 3 consecutive failed logins.
+      const okLogin = await fetch(`${urlA}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'alpha-pass' }),
+      });
+      expect(okLogin.status).toBe(200);
+      oldCookie = (okLogin.headers.get('set-cookie') ?? '').split(';')[0];
+
+      const fail1 = await fetch(`${urlA}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'wrong-1' }),
+      });
+      expect(fail1.status).toBe(401);
+
+      const fail2 = await fetch(`${urlA}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'wrong-2' }),
+      });
+      expect(fail2.status).toBe(401);
+
+      const fail3 = await fetch(`${urlA}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'wrong-3' }),
+      });
+      expect(fail3.status).toBe(429);
+
+      // Even the correct passcode is rejected while locked out.
+      const blocked = await fetch(`${urlA}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'alpha-pass' }),
+      });
+      expect(blocked.status).toBe(429);
+    } finally {
+      await appA.close();
+    }
+
+    // Restart with a rotated passcode: the old cookie must no longer be accepted.
+    const appB = createApp({
+      timings: FAST_TIMINGS,
+      passcode: 'beta-pass',
+    });
+    const urlB = await new Promise<string>((resolve) => {
+      appB.http.listen(0, '127.0.0.1', () => {
+        const addr = appB.http.address();
+        const port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve(`http://127.0.0.1:${port}`);
+      });
+    });
+
+    try {
+      const staleRes = await fetch(`${urlB}/assets/app.js`, {
+        headers: { Cookie: oldCookie },
+      });
+      expect(staleRes.status).toBe(401);
+    } finally {
+      await appB.close();
+    }
+  });
+});

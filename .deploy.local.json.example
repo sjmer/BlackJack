@@ -1,0 +1,10 @@
+{
+  "host": "your-server-ip-or-tailscale-ip",
+  "user": "root",
+  "port": 22,
+  "remote_dir": "/opt/blackjack",
+  "service": "blackjack",
+  "service_user": "blackjack",
+  "health_port": 3000,
+  "npm_registry": "https://registry.npmmirror.com"
+}

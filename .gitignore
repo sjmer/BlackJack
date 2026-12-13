@@ -12,6 +12,7 @@ dist/
 
 # local-only scripts & secrets
 start.local.cmd
+.deploy.local.json
 *.local
 .env
 .env.*

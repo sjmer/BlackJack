@@ -4,16 +4,36 @@ import { Room, ROOM_IDLE_TTL_MS, type RoomTimings } from './room';
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 4;
 export const ROOM_GC_INTERVAL_MS = 60_000;
+export const DEFAULT_MAX_ROOMS = 200;
+
+export class RoomLimitError extends Error {
+  constructor(readonly limit: number) {
+    super(`当前房间已满（最多 ${limit} 间），请稍后再试`);
+    this.name = 'RoomLimitError';
+  }
+}
 
 export class RoomManager {
   private readonly rooms = new Map<string, Room>();
   private gcHandle: NodeJS.Timeout | null = null;
+  readonly maxRooms: number;
 
   constructor(
     private readonly timings: Partial<RoomTimings> = {},
-  ) {}
+    maxRooms = DEFAULT_MAX_ROOMS,
+  ) {
+    this.maxRooms = Math.max(1, Math.trunc(maxRooms));
+  }
 
   create(): Room {
+    if (this.rooms.size >= this.maxRooms) {
+      this.sweep();
+    }
+
+    if (this.rooms.size >= this.maxRooms) {
+      throw new RoomLimitError(this.maxRooms);
+    }
+
     let id = this.nextCode();
 
     while (this.rooms.has(id)) {

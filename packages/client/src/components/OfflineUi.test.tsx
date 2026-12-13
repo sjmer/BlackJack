@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { copyText } from '../ui/clipboard';
 import { StatsPanel } from './StatsPanel';
 import { TopBar } from './TopBar';
 
@@ -51,5 +52,39 @@ describe('TopBar', () => {
     );
 
     expect(html).not.toContain('exit-button');
+  });
+});
+
+describe('copyText', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('falls back to execCommand when navigator.clipboard is unavailable on plain HTTP', async () => {
+    const execCommand = vi.fn(() => true);
+    const removed = vi.fn();
+    const fakeTextarea = {
+      value: '',
+      style: {} as Record<string, string>,
+      setAttribute: vi.fn(),
+      focus: vi.fn(),
+      select: vi.fn(),
+      setSelectionRange: vi.fn(),
+      remove: removed,
+    };
+
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', {
+      body: { appendChild: vi.fn() },
+      createElement: vi.fn(() => fakeTextarea),
+      execCommand,
+    });
+
+    const ok = await copyText('AB23');
+
+    expect(ok).toBe(true);
+    expect(fakeTextarea.value).toBe('AB23');
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(removed).toHaveBeenCalledTimes(1);
   });
 });

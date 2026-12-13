@@ -15,6 +15,7 @@ const IGNORED_DIRS = new Set([
 const IGNORED_FILES = new Set([
   'HANDOFF.md',
   '.npmrc',
+  '.deploy.local.json',
   'pnpm-lock.yaml',
   'start.local.cmd',
 ]);

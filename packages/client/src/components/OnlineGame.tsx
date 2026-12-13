@@ -12,6 +12,7 @@ import type { DuelOutcome, SeatView, Settings, TableView } from '@bj/game';
 import type { OnlineGameApi } from '../net/useOnlineGame';
 import { useSound, type SoundName } from '../hooks/useSound';
 import { loadSettings, recordOnlineCareerRound, saveSettings } from '../state/storage';
+import { copyText } from '../ui/clipboard';
 import { ChatPanel } from './ChatPanel';
 import { OnlineRulesDialog } from './OnlineRulesDialog';
 import { PlayingCard } from './PlayingCard';
@@ -739,11 +740,11 @@ export function OnlineGame({ game, onExit }: OnlineGameProps) {
       return;
     }
 
-    try {
-      await navigator.clipboard.writeText(session.roomId);
+    const ok = await copyText(session.roomId);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-    } catch {
+    } else {
       setCopied(false);
     }
   }, [session]);
