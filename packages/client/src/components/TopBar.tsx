@@ -2,6 +2,7 @@ interface TopBarProps {
   muted: boolean;
   onToggleMuted: () => void;
   onOpenRules: () => void;
+  onExit?: () => void;
 }
 
 function SoundIcon({ muted }: { muted: boolean }) {
@@ -44,7 +45,7 @@ function SoundIcon({ muted }: { muted: boolean }) {
   );
 }
 
-export function TopBar({ muted, onToggleMuted, onOpenRules }: TopBarProps) {
+export function TopBar({ muted, onToggleMuted, onOpenRules, onExit }: TopBarProps) {
   return (
     <header className="topbar">
       <div className="brand" aria-label="BLACKJACK 21">
@@ -82,6 +83,14 @@ export function TopBar({ muted, onToggleMuted, onOpenRules }: TopBarProps) {
           <span className="rules-button__mark">?</span>
           <span>玩法</span>
         </button>
+        {onExit && (
+          <button type="button" className="exit-button" onClick={onExit}>
+            <span className="exit-button__arrow" aria-hidden="true">
+              ←
+            </span>
+            <span>返回首页</span>
+          </button>
+        )}
       </div>
     </header>
   );

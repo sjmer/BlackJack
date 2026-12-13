@@ -2,7 +2,6 @@ import { DEFAULT_SETTINGS, EMPTY_STATS, recordDuelRound, type DuelOutcome, type 
 
 const STATS_KEY = 'blackjack.stats.v1';
 const SETTINGS_KEY = 'blackjack.settings.v1';
-const ROUND_KEY = 'blackjack.round.v1';
 const ONLINE_CAREER_KEY = 'bj.online.career.v1';
 
 export interface OnlineCareerStats extends Stats {
@@ -54,28 +53,6 @@ export function saveStats(stats: Stats): void {
     window.localStorage.setItem(STATS_KEY, JSON.stringify(stats));
   } catch {
     // Private modes and restricted storage must never block a hand.
-  }
-}
-
-export function loadRoundId(stats: Stats): number {
-  const completed = stats.wins + stats.losses + stats.pushes;
-  try {
-    const raw = window.localStorage.getItem(ROUND_KEY);
-    if (raw !== null) {
-      return Math.max(nonNegativeInteger(Number(raw), completed), completed);
-    }
-  } catch {
-    // Fall through to the completed-round count.
-  }
-
-  return completed;
-}
-
-export function saveRoundId(roundId: number): void {
-  try {
-    window.localStorage.setItem(ROUND_KEY, String(nonNegativeInteger(roundId)));
-  } catch {
-    // Round persistence is a convenience; never block play.
   }
 }
 

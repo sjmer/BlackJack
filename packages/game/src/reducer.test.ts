@@ -178,4 +178,25 @@ describe('game reducer', () => {
     expect(reset.roundId).toBe(0);
     expect(reset.phase).toBe('round-over');
   });
+
+  it('keeps roundId aligned with totalRounds across normal play and mid-hand abandonment', () => {
+    const persistedStats = { wins: 3, losses: 3, pushes: 2, streak: 0, bestStreak: 2 };
+    const initial = createInitialState(persistedStats, 8);
+    const abandoned = gameReducer(initial, {
+      type: 'START_ROUND',
+      deck: [card('9'), card('7'), card('8'), card('10')],
+    });
+    expect(abandoned.roundId).toBe(9);
+    expect(abandoned.stats).toEqual(persistedStats);
+
+    // Re-entering from saved stats resumes at 8 settled rounds, so the next finished hand is #9.
+    const resumed = createInitialState(abandoned.stats, 8);
+    const dealt = gameReducer(resumed, {
+      type: 'START_ROUND',
+      deck: [card('A'), card('9'), card('K'), card('7')],
+    });
+    const settled = gameReducer(dealt, { type: 'DEAL_COMPLETE' });
+    expect(settled.roundId).toBe(9);
+    expect(settled.stats.wins + settled.stats.losses + settled.stats.pushes).toBe(9);
+  });
 });

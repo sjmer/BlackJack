@@ -2,11 +2,11 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { dealerShouldHit } from '@bj/game';
 import { createDeck, shuffleDeck } from '@bj/game';
 import { getHandValue } from '@bj/game';
-import { createInitialState, gameReducer } from '@bj/game';
+import { createInitialState, gameReducer, totalRounds } from '@bj/game';
 import { DEALING_DURATION_MS, DEALER_STEP_DURATION_MS } from '@bj/game';
 import type { Outcome, Settings } from '@bj/game';
 import { useSound, type SoundName } from '../hooks/useSound';
-import { loadRoundId, loadSettings, loadStats, saveRoundId, saveSettings, saveStats } from './storage';
+import { loadSettings, loadStats, saveSettings, saveStats } from './storage';
 
 export { DEALING_DURATION_MS, DEALER_STEP_DURATION_MS };
 
@@ -33,7 +33,7 @@ export function useBlackjackGame() {
     undefined,
     () => {
       const stats = loadStats();
-      return createInitialState(stats, loadRoundId(stats));
+      return createInitialState(stats, totalRounds(stats));
     },
   );
   const [settings, setSettings] = useState<Settings>(loadSettings);
@@ -43,10 +43,6 @@ export function useBlackjackGame() {
   useEffect(() => {
     saveStats(state.stats);
   }, [state.stats]);
-
-  useEffect(() => {
-    saveRoundId(state.roundId);
-  }, [state.roundId]);
 
   useEffect(() => {
     saveSettings(settings);

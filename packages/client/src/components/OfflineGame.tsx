@@ -98,13 +98,8 @@ export function OfflineGame({ onExit }: OfflineGameProps) {
         muted={muted}
         onToggleMuted={toggleMuted}
         onOpenRules={() => setRulesOpen(true)}
+        onExit={onExit}
       />
-
-      <div className="screen-exit">
-        <button type="button" className="screen-exit__button" onClick={onExit}>
-          ← 返回首页
-        </button>
-      </div>
 
       <main className="game-shell">
         <StatsPanel

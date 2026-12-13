@@ -15,7 +15,6 @@ export function StatsPanel({ stats, roundId, phase, onReset }: StatsPanelProps) 
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const resetButtonRef = useRef<HTMLButtonElement>(null);
   const rounds = totalRounds(stats);
-  const displayedRounds = Math.max(rounds, roundId);
   const hasRecord = rounds > 0 || stats.bestStreak > 0;
   const handInProgress =
     phase === 'dealing' || phase === 'player-turn' || phase === 'dealer-turn';
@@ -108,7 +107,7 @@ export function StatsPanel({ stats, roundId, phase, onReset }: StatsPanelProps) 
         <p className="stats-panel__note">连胜会被失败或和局打断。战绩保存在本机浏览器。</p>
 
         <div className="stats-panel__footer">
-          <span>共 {displayedRounds} 局</span>
+          <span>共 {rounds} 局</span>
           <button
             ref={resetButtonRef}
             type="button"

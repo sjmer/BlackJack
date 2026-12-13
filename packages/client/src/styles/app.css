@@ -235,7 +235,8 @@
 }
 
 .icon-button,
-.rules-button {
+.rules-button,
+.exit-button {
   min-height: 43px;
   border: 1px solid rgba(213, 168, 90, 0.34);
   border-radius: 10px;
@@ -294,9 +295,27 @@
   font-size: 10px;
 }
 
+.exit-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.exit-button__arrow {
+  color: var(--gold);
+  font-size: 13px;
+  line-height: 1;
+}
+
 @media (hover: hover) {
   .icon-button:hover,
-  .rules-button:hover {
+  .rules-button:hover,
+  .exit-button:hover {
     translate: 0 -2px;
     border-color: rgba(242, 212, 139, 0.56);
   }
@@ -305,14 +324,16 @@
     background: linear-gradient(160deg, #fff8e8, #e8d4ac);
   }
 
-  .icon-button:hover {
+  .icon-button:hover,
+  .exit-button:hover {
     background: rgba(18, 49, 37, 0.86);
     color: var(--gold-bright);
   }
 }
 
 .icon-button:active,
-.rules-button:active {
+.rules-button:active,
+.exit-button:active {
   translate: 0 1px;
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
 }
@@ -2396,6 +2417,13 @@ body:has(.rules-dialog[open]) {
     font-size: 11px;
   }
 
+  .exit-button {
+    min-height: 38px;
+    gap: 5px;
+    padding: 0 10px;
+    font-size: 11px;
+  }
+
   .rules-button__mark {
     width: 20px;
     height: 20px;
@@ -2743,6 +2771,13 @@ body:has(.rules-dialog[open]) {
   .rules-button {
     min-height: 35px;
     padding-right: 8px;
+    font-size: 10px;
+  }
+
+  .exit-button {
+    min-height: 35px;
+    gap: 4px;
+    padding: 0 8px;
     font-size: 10px;
   }
 
@@ -3230,6 +3265,7 @@ body:has(.rules-dialog[open]) {
   .game-button:not(:disabled):hover,
   .icon-button:hover,
   .rules-button:hover,
+  .exit-button:hover,
   .dialog-close:hover,
   .dialog-confirm:hover {
     translate: none;
